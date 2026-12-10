@@ -1,8 +1,8 @@
 package com.rutaexpress.ms_rutaexpress_bff.client;
 
 import com.rutaexpress.ms_rutaexpress_bff.dto.ShipmentDto;
-import java.util.Optional;
 import java.util.HashMap;
+import java.util.Optional;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
@@ -30,6 +30,11 @@ public class ShipmentsClient {
     public ResponseEntity<byte[]> updateStatus(String id, ShipmentDto body, String token) {
         return DownstreamHttp.send(http, HttpMethod.PUT,
                 uri -> uri.path("/api/shipments/{id}/status").build(id), body, token);
+    }
+
+    public ResponseEntity<byte[]> simulateGps(String id, String token) {
+        return DownstreamHttp.send(http, HttpMethod.POST,
+                uri -> uri.path("/api/shipments/{id}/gps/simulate").build(id), null, token);
     }
 
     public ResponseEntity<byte[]> search(String status, String from, String to, String token) {

@@ -3,19 +3,30 @@ package com.rutaexpress.ms_rutaexpress_bff.security;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.oauth2.jwt.*;
-import org.springframework.security.oauth2.core.*;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtValidators;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.jwt.SupplierJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
-import org.springframework.web.cors.*;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 @Configuration
 public class SecurityConfig {
@@ -23,10 +34,10 @@ public class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http,
                                             JwtAuthenticationConverter roles,
+                                            BearerTokenResolver bearerTokenResolver,
                                             @Qualifier("corsConfigurationSource") CorsConfigurationSource cors) throws Exception {
         return http
                 .cors(config -> config.configurationSource(cors))
-                // The API uses only Authorization Bearer, never cookie/session authentication.
                 .csrf(config -> config.disable())
                 .sessionManagement(config -> config.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
@@ -40,12 +51,18 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PUT, "/api/catalog/services/*")
                         .hasRole("ADMIN")
 
-                        // Shipments
+                        // Shipments & GPS Simulation
                         .requestMatchers(HttpMethod.POST, "/api/shipments")
                         .hasAnyRole("CLIENT", "ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/shipments/*/gps/simulate")
+                        .hasAnyRole("DISPATCHER", "ADMIN", "CLIENT")
                         .requestMatchers(HttpMethod.PUT, "/api/shipments/*/status")
                         .hasAnyRole("DISPATCHER", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/shipments", "/api/shipments/*")
+                        .hasAnyRole("ADMIN", "DISPATCHER", "CLIENT", "AUDITOR")
+
+                        // Realtime SSE & Notifications
+                        .requestMatchers(HttpMethod.GET, "/api/realtime/**")
                         .hasAnyRole("ADMIN", "DISPATCHER", "CLIENT", "AUDITOR")
 
                         // Analytics & Audit (Kafka)
@@ -57,8 +74,17 @@ public class SecurityConfig {
                         .hasAnyRole("ADMIN", "AUDITOR")
 
                         .anyRequest().denyAll())
-                .oauth2ResourceServer(oauth -> oauth.jwt(jwt -> jwt.jwtAuthenticationConverter(roles)))
+                .oauth2ResourceServer(oauth -> oauth
+                        .bearerTokenResolver(bearerTokenResolver)
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(roles)))
                 .build();
+    }
+
+    @Bean
+    BearerTokenResolver bearerTokenResolver() {
+        DefaultBearerTokenResolver resolver = new DefaultBearerTokenResolver();
+        resolver.setAllowUriQueryParameter(true);
+        return resolver;
     }
 
     @Bean
@@ -78,7 +104,6 @@ public class SecurityConfig {
         if (issuer.isBlank() || audience.isBlank()) {
             throw new IllegalArgumentException("AZURE_ISSUER_URI and AZURE_AUDIENCE are required");
         }
-        // Discovery is deferred until the first token; no external service is needed at startup.
         return new SupplierJwtDecoder(() -> {
             var decoder = NimbusJwtDecoder.withIssuerLocation(issuer).build();
             decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
@@ -110,7 +135,6 @@ public class SecurityConfig {
             throw new IllegalArgumentException("CORS requires explicit allowed origins");
         }
 
-        // Permitir explícitamente el origen de tu frontend en Amplify
         if (!origins.contains("https://development.dg7gy8jk7nc8g.amplifyapp.com")) {
             origins.add("https://development.dg7gy8jk7nc8g.amplifyapp.com");
         }
