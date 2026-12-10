@@ -5,8 +5,12 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.rutaexpress.ms_rutaexpress_bff.dto.RealtimeEventDto;
 import org.slf4j.Logger;
@@ -24,9 +28,11 @@ public class RealtimeHubService {
     private static final Logger log = LoggerFactory.getLogger(RealtimeHubService.class);
     private static final int MAX_RECENT_EVENTS = 30;
     private static final long SSE_TIMEOUT_MS = 25_000L;
+    private static final Pattern SHIPMENT_ID_PATTERN = Pattern.compile("\"shipmentId\"\\s*:\\s*(\\d+)");
 
     private final List<SseEmitter> emitters = new CopyOnWriteArrayList<>();
     private final Deque<RealtimeEventDto> recentNotifications = new ConcurrentLinkedDeque<>();
+    private final Map<String, RealtimeEventDto> latestGpsByShipment = new ConcurrentHashMap<>();
 
     public SseEmitter subscribe() {
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
@@ -55,7 +61,14 @@ public class RealtimeHubService {
     }
 
     public void broadcast(String eventName, String rawJsonPayload, boolean storeInHistory) {
-        if (storeInHistory) {
+        if ("gps".equals(eventName)) {
+            String key = extractShipmentKey(rawJsonPayload);
+            latestGpsByShipment.put(key, new RealtimeEventDto(
+                    "gps",
+                    Instant.now().toString(),
+                    rawJsonPayload
+            ));
+        } else if (storeInHistory) {
             recentNotifications.addFirst(new RealtimeEventDto(
                     eventName,
                     Instant.now().toString(),
@@ -85,7 +98,9 @@ public class RealtimeHubService {
     }
 
     public List<RealtimeEventDto> getRecentNotifications() {
-        return List.copyOf(recentNotifications);
+        List<RealtimeEventDto> combined = new ArrayList<>(recentNotifications);
+        combined.addAll(latestGpsByShipment.values());
+        return List.copyOf(combined);
     }
 
     @Scheduled(fixedRate = 15000)
@@ -102,5 +117,13 @@ public class RealtimeHubService {
             }
         }
         emitters.removeAll(deadEmitters);
+    }
+
+    private String extractShipmentKey(String rawJsonPayload) {
+        if (rawJsonPayload == null) {
+            return "default";
+        }
+        Matcher matcher = SHIPMENT_ID_PATTERN.matcher(rawJsonPayload);
+        return matcher.find() ? matcher.group(1) : "default";
     }
 }
