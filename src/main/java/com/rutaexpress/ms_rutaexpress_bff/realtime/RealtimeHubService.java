@@ -23,16 +23,23 @@ public class RealtimeHubService {
 
     private static final Logger log = LoggerFactory.getLogger(RealtimeHubService.class);
     private static final int MAX_RECENT_EVENTS = 30;
+    private static final long SSE_TIMEOUT_MS = 25_000L;
 
     private final List<SseEmitter> emitters = new CopyOnWriteArrayList<>();
     private final Deque<RealtimeEventDto> recentNotifications = new ConcurrentLinkedDeque<>();
 
     public SseEmitter subscribe() {
-        SseEmitter emitter = new SseEmitter(0L);
+        SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
         emitters.add(emitter);
 
         emitter.onCompletion(() -> emitters.remove(emitter));
-        emitter.onTimeout(() -> emitters.remove(emitter));
+        emitter.onTimeout(() -> {
+            emitters.remove(emitter);
+            try {
+                emitter.complete();
+            } catch (Exception ignored) {
+            }
+        });
         emitter.onError(ex -> emitters.remove(emitter));
 
         try {
@@ -81,7 +88,7 @@ public class RealtimeHubService {
         return List.copyOf(recentNotifications);
     }
 
-    @Scheduled(fixedRate = 20000)
+    @Scheduled(fixedRate = 15000)
     public void sendHeartbeat() {
         if (emitters.isEmpty()) {
             return;
